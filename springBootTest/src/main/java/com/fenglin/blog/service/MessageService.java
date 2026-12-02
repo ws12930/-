@@ -49,16 +49,23 @@ public class MessageService {
     private final MessageMapper messageMapper;
     private final UserMapper userMapper;
     private final FollowMapper followMapper;
+    private final BlacklistService blacklistService;
 
-    public MessageService(MessageMapper messageMapper, UserMapper userMapper, FollowMapper followMapper) {
+    public MessageService(MessageMapper messageMapper, UserMapper userMapper, FollowMapper followMapper,
+                          BlacklistService blacklistService) {
         this.messageMapper = messageMapper;
         this.userMapper = userMapper;
         this.followMapper = followMapper;
+        this.blacklistService = blacklistService;
     }
 
     /** 会话列表：按最近一条消息倒序 */
+    /** 拉黑文案，前后端保持一致 */
+    public static final String BLOCKED_TEXT = "你们已拉黑，无法私信";
+
     public List<ConversationVO> conversations() {
         Long myId = CurrentUserHolder.require().userId();
+        List<Long> blockedIds = blacklistService.blockedUserIds();
         List<Message> messages = messageMapper.selectList(new LambdaQueryWrapper<Message>()
                 .and(wrapper -> wrapper.eq(Message::getSenderId, myId).eq(Message::getSenderDeleted, 0))
                 .or(wrapper -> wrapper.eq(Message::getReceiverId, myId).eq(Message::getReceiverDeleted, 0))
@@ -69,6 +76,10 @@ public class MessageService {
         for (Message message : messages) {
             Long peerId = myId.equals(message.getSenderId())
                     ? message.getReceiverId() : message.getSenderId();
+            // 拉黑的人不再出现在会话列表
+            if (blockedIds.contains(peerId)) {
+                continue;
+            }
             ConversationVO existing = findConversation(conversations, peerId);
             if (existing == null) {
                 conversations.add(new ConversationVO(
@@ -122,6 +133,9 @@ public class MessageService {
     @Transactional
     public List<MessageVO> history(Long peerId, long limit) {
         Long myId = CurrentUserHolder.require().userId();
+        if (blacklistService.blockedUserIds().contains(peerId)) {
+            return List.of();
+        }
         // 单方删除只对自己生效：自己发出去的看 sender_deleted，收到的看 receiver_deleted
         List<Message> messages = messageMapper.selectList(new LambdaQueryWrapper<Message>()
                 .and(w -> w.eq(Message::getSenderId, myId)
@@ -150,6 +164,12 @@ public class MessageService {
         if (myId.equals(peerId)) {
             throw BizException.badRequest("不能给自己发消息");
         }
+        // 拉黑关系：双方都不能给对方发私信
+        if (blacklistService.blockedUserIds().contains(peerId)) {
+            throw BizException.badRequest(BLOCKED_TEXT);
+        }
+        // 关键词黑名单校验
+        blacklistService.checkContent(request.content());
         // 对收件人用户行加 FOR UPDATE：同一收件人的发送事务在此串行化，
         // 避免两个请求同时读到 sentCount=2 而各自插入、突破 3 条上限。
         // 行锁随事务提交释放，不同收件人之间互不阻塞。
@@ -207,6 +227,9 @@ public class MessageService {
         }
         if (userMapper.selectById(peerId) == null) {
             return new ChatPermissionVO(false, false, 0, STRANGER_MESSAGE_LIMIT, "收件人不存在");
+        }
+        if (blacklistService.blockedUserIds().contains(peerId)) {
+            return new ChatPermissionVO(false, false, 0, STRANGER_MESSAGE_LIMIT, BLOCKED_TEXT);
         }
         boolean mutual = isMutual(myId, peerId);
         long sent = sentCount(myId, peerId);

@@ -35,13 +35,16 @@ public class NotificationService {
     private final NotificationMapper notificationMapper;
     private final UserMapper userMapper;
     private final PostMapper postMapper;
+    private final BlacklistService blacklistService;
 
     public NotificationService(NotificationMapper notificationMapper,
                                UserMapper userMapper,
-                               PostMapper postMapper) {
+                               PostMapper postMapper,
+                               BlacklistService blacklistService) {
         this.notificationMapper = notificationMapper;
         this.userMapper = userMapper;
         this.postMapper = postMapper;
+        this.blacklistService = blacklistService;
     }
 
     public List<NotificationVO> list(Long userId) {
@@ -50,8 +53,13 @@ public class NotificationService {
                         .eq(Notification::getUserId, userId)
                         .orderByDesc(Notification::getCreatedAt)
                         .last("LIMIT " + DEFAULT_LIMIT));
+        // 拉黑后不再展示对方触发的通知（即使通知是拉黑前产生的）
+        List<Long> blockedIds = blacklistService.blockedUserIds();
         List<NotificationVO> list = new ArrayList<>(records.size());
         for (Notification record : records) {
+            if (blockedIds.contains(record.getActorId())) {
+                continue;
+            }
             list.add(toVO(record));
         }
         return list;

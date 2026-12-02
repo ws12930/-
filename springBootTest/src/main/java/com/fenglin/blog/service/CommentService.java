@@ -36,26 +36,33 @@ public class CommentService {
     private final UserMapper userMapper;
     private final NotificationService notificationService;
     private final LevelService levelService;
+    private final BlacklistService blacklistService;
 
     public CommentService(CommentMapper commentMapper, PostMapper postMapper,
                           UserMapper userMapper, NotificationService notificationService,
-                          LevelService levelService) {
+                          LevelService levelService, BlacklistService blacklistService) {
         this.commentMapper = commentMapper;
         this.postMapper = postMapper;
         this.userMapper = userMapper;
         this.notificationService = notificationService;
         this.levelService = levelService;
+        this.blacklistService = blacklistService;
     }
 
     /** 被管理员隐藏的评论状态值；隐藏后前台不展示，但数据保留可恢复 */
     public static final String STATUS_HIDDEN = "HIDDEN";
 
     public List<CommentVO> list(Long postId) {
-        List<Comment> comments = commentMapper.selectList(new LambdaQueryWrapper<Comment>()
+        LambdaQueryWrapper<Comment> query = new LambdaQueryWrapper<Comment>()
                 .eq(Comment::getPostId, postId)
-                .and(w -> w.isNull(Comment::getStatus).or().ne(Comment::getStatus, STATUS_HIDDEN))
-                .orderByAsc(Comment::getCreatedAt)
-                .orderByAsc(Comment::getId));
+                .and(w -> w.isNull(Comment::getStatus).or().ne(Comment::getStatus, STATUS_HIDDEN));
+        // 与黑名单用户互相不可见：隐藏其评论
+        List<Long> blockedIds = blacklistService.blockedUserIds();
+        if (!blockedIds.isEmpty()) {
+            query.notIn(Comment::getUserId, blockedIds);
+        }
+        query.orderByAsc(Comment::getCreatedAt).orderByAsc(Comment::getId);
+        List<Comment> comments = commentMapper.selectList(query);
 
         // 一次性取回相关用户，避免 N+1
         Map<Long, User> users = new HashMap<>();
@@ -95,6 +102,8 @@ public class CommentService {
     @Transactional
     public CommentVO create(Long postId, CommentRequest request) {
         CurrentUser current = CurrentUserHolder.require();
+        // 关键词黑名单校验
+        blacklistService.checkContent(request.content());
         Post post = postMapper.selectById(postId);
         // 只要不是草稿就能评论，自定义状态同样允许
         if (post == null || "DRAFT".equalsIgnoreCase(post.getStatus())) {

@@ -5,7 +5,7 @@
     <div class="pg-shell mid">
       <header class="pg-head">
         <h1 class="pg-title grad-text">管 理 后 台</h1>
-        <p class="pg-sub grad-text">文章 · 评论 · 私信 · 用户 · 签到 · 社区 · 举报</p>
+        <p class="pg-sub grad-text">文章 · 评论 · 私信 · 用户 · 签到 · 社区 · 举报 · 黑名单</p>
       </header>
 
       <div class="ad-tabs">
@@ -361,6 +361,52 @@
         />
       </section>
 
+      <!-- ================= 关键词黑名单 ================= -->
+      <section v-else-if="tab === 'keywords'">
+        <div class="ad-toolbar">
+          <input
+            v-model.trim="keywordInput"
+            class="ad-input"
+            type="text"
+            maxlength="100"
+            placeholder="输入要屏蔽的关键词，回车添加"
+            @keydown.enter="addKeyword"
+          />
+          <button class="g-btn g-btn-sm" :disabled="loading.keywords || keywordSaving" @click="addKeyword">
+            {{ keywordSaving ? '添加中…' : '＋ 添加关键词' }}
+          </button>
+        </div>
+        <p class="ad-meta">命中启用中的关键词时，文章、评论、私信将无法发布。停用的词不参与拦截，可随时重新启用。</p>
+
+        <p v-if="error.keywords" class="ad-error">{{ error.keywords }}</p>
+        <div v-if="loading.keywords && !keywords.length" class="empty-state">
+          <span class="es-ico">🚫</span><span>正在加载…</span>
+        </div>
+        <div v-else-if="!keywords.length" class="empty-state">
+          <span class="es-ico">🚫</span><span>黑名单还是空的，添加一个关键词开始拦截</span>
+        </div>
+
+        <ul v-else class="ad-list">
+          <li v-for="k in keywords" :key="k.id" class="panel ad-row">
+            <div class="ad-main">
+              <div class="ad-line">
+                <span class="ad-tag" :class="k.status === 1 ? 'pin' : 'draft'">
+                  {{ k.status === 1 ? '启用中' : '已停用' }}
+                </span>
+                <span class="ad-title plain">{{ k.word }}</span>
+              </div>
+              <span class="ad-meta">#{{ k.id }} · {{ formatTime(k.createdAt) }}</span>
+            </div>
+            <div class="ad-actions">
+              <button class="mini-btn" type="button" :disabled="busy" @click="toggleKeyword(k)">
+                {{ k.status === 1 ? '停用' : '启用' }}
+              </button>
+              <button class="mini-btn danger" type="button" :disabled="busy" @click="removeKeyword(k)">删除</button>
+            </div>
+          </li>
+        </ul>
+      </section>
+
       <!-- ================= 举报 ================= -->
       <section v-else-if="tab === 'reports'">
         <div class="ad-toolbar">
@@ -447,6 +493,7 @@ import Pager from '../components/Pager.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { useConfirm } from '../composables/useConfirm'
 import { deletePost, setPinned } from '../api/blog'
+import { listKeywords, addKeyword as apiAddKeyword, setKeywordStatus, deleteKeyword } from '../api/blacklist'
 import {
   adminPosts,
   adminUsers,
@@ -475,6 +522,7 @@ const tabs = [
   { key: 'users', label: '用户' },
   { key: 'checkins', label: '签到' },
   { key: 'community', label: '社区' },
+  { key: 'keywords', label: '黑名单' },
   { key: 'reports', label: '举报' }
 ]
 const tab = ref('posts')
@@ -485,6 +533,7 @@ const messages = ref([])
 const users = ref([])
 const checkins = ref([])
 const categories = ref([])
+const keywords = ref([])
 const reports = ref([])
 
 const postPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
@@ -493,6 +542,7 @@ const messagePage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
 const userPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
 const checkinPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
 const categoryPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
+const keywordPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
 const reportPage = reactive({ current: 1, size: 10, total: 0, pages: 1 })
 
 const postQuery = reactive({ keyword: '', status: '' })
@@ -510,6 +560,7 @@ const loading = reactive({
   users: false,
   checkins: false,
   community: false,
+  keywords: false,
   reports: false
 })
 const error = reactive({
@@ -519,6 +570,7 @@ const error = reactive({
   users: '',
   checkins: '',
   community: '',
+  keywords: '',
   reports: ''
 })
 const summary = reactive({ todayUsers: 0, todayCount: 0, totalCount: 0, maxStreak: 0 })
@@ -816,6 +868,75 @@ function removeCategory(category) {
   })
 }
 
+/* ================= 关键词黑名单 ================= */
+const keywordInput = ref('')
+const keywordSaving = ref(false)
+
+async function loadKeywords() {
+  loading.keywords = true
+  error.keywords = ''
+  try {
+    const res = await listKeywords()
+    keywords.value = res.data || []
+  } catch (e) {
+    error.keywords = e.message || '加载失败'
+    keywords.value = []
+  } finally {
+    loading.keywords = false
+  }
+}
+
+async function addKeyword() {
+  const word = keywordInput.value.trim()
+  if (!word) return
+  keywordSaving.value = true
+  try {
+    await apiAddKeyword(word)
+    keywordInput.value = ''
+    loadKeywords()
+  } catch (e) {
+    error.keywords = e.message || '添加失败'
+  } finally {
+    keywordSaving.value = false
+  }
+}
+
+async function toggleKeyword(k) {
+  const next = k.status === 1 ? 0 : 1
+  busy.value = true
+  try {
+    await setKeywordStatus(k.id, next)
+    k.status = next
+    showToast(next === 1 ? '关键词已启用' : '关键词已停用')
+  } catch (e) {
+    showToast(e.message || '操作失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+function removeKeyword(k) {
+  askConfirm({
+    title: '删 除 关 键 词',
+    message: `确定从黑名单删除「${k.word}」吗？`,
+    detail: '删除后该词将不再拦截发布内容。',
+    confirmText: '删 除',
+    danger: true,
+    onConfirm: async () => {
+      busy.value = true
+      try {
+        await deleteKeyword(k.id)
+        showToast('关键词已删除')
+        loadKeywords()
+      } catch (e) {
+        showToast(e.message || '删除失败')
+      } finally {
+        busy.value = false
+      }
+    }
+  })
+}
+
 async function loadReports(next = 1) {
   loading.reports = true
   error.reports = ''
@@ -849,6 +970,7 @@ function switchTab(key) {
   else if (key === 'users' && !users.value.length) loadUsers(1)
   else if (key === 'checkins') loadCheckins(checkinPage.current)
   else if (key === 'community') loadCategories(categoryPage.current)
+  else if (key === 'keywords') loadKeywords()
   else if (key === 'reports' && !reports.value.length) loadReports(1)
 }
 

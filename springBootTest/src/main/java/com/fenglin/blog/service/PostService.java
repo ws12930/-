@@ -62,11 +62,13 @@ public class PostService {
     private final LevelService levelService;
     private final FollowMapper followMapper;
     private final DislikeService dislikeService;
+    private final BlacklistService blacklistService;
 
     public PostService(PostMapper postMapper, CategoryMapper categoryMapper, TagMapper tagMapper,
                        PostTagMapper postTagMapper, CommentMapper commentMapper,
                        PostLikeMapper postLikeMapper, UserMapper userMapper, LikeService likeService,
-                       LevelService levelService, FollowMapper followMapper, DislikeService dislikeService) {
+                       LevelService levelService, FollowMapper followMapper, DislikeService dislikeService,
+                       BlacklistService blacklistService) {
         this.postMapper = postMapper;
         this.categoryMapper = categoryMapper;
         this.tagMapper = tagMapper;
@@ -78,6 +80,7 @@ public class PostService {
         this.levelService = levelService;
         this.followMapper = followMapper;
         this.dislikeService = dislikeService;
+        this.blacklistService = blacklistService;
     }
 
     /* ================= 读 ================= */
@@ -105,6 +108,7 @@ public class PostService {
             query.in(Post::getId, postIds);
         }
         applyDislikeFilter(query);
+        applyBlacklistFilter(query);
         if ("hot".equalsIgnoreCase(sort)) {
             // 固定字符串拼接（无用户输入）。回复数不在本表，用子查询统计未删除评论
             query.last("ORDER BY pinned DESC, (view_count + like_count * 5 + "
@@ -140,6 +144,7 @@ public class PostService {
                 .orderByDesc(Post::getPublishedAt)
                 .orderByDesc(Post::getId);
         applyDislikeFilter(query);
+        applyBlacklistFilter(query);
         return toPageResult(postMapper.selectPage(pageOf(current, size), query));
     }
 
@@ -195,6 +200,10 @@ public class PostService {
         if (post == null) {
             throw BizException.notFound("文章不存在或仍是草稿");
         }
+        // 与黑名单用户互相不可见：其文章按「不存在」处理，不泄露拉黑关系
+        if (blacklistService.blockedUserIds().contains(post.getAuthorId())) {
+            throw BizException.notFound("文章不存在或仍是草稿");
+        }
         postMapper.incrementViewCount(post.getId());
         post.setViewCount((post.getViewCount() == null ? 0L : post.getViewCount()) + 1);
         return toVO(post);
@@ -223,8 +232,11 @@ public class PostService {
         return toPageResult(postMapper.selectPage(pageOf(current, size), query));
     }
 
-    /** 某用户已发布文章 */
+    /** 某用户已发布文章（与黑名单用户互相不可见） */
     public PageResult<PostVO> listByAuthor(Long authorId, long current, long size) {
+        if (blacklistService.blockedUserIds().contains(authorId)) {
+            return new PageResult<>(0, current, size, 0, Collections.emptyList());
+        }
         LambdaQueryWrapper<Post> query = new LambdaQueryWrapper<Post>()
                 .eq(Post::getAuthorId, authorId)
                 .ne(Post::getStatus, DRAFT)
@@ -257,6 +269,8 @@ public class PostService {
     @Transactional
     public PostVO create(PostRequest request) {
         Long authorId = CurrentUserHolder.require().userId();
+        // 关键词黑名单：标题 / 摘要 / 正文任一命中即拒绝发布
+        blacklistService.checkContent(request.title(), request.summary(), request.content());
         Category category = categoryMapper.selectById(request.categoryId());
         if (category == null) {
             throw BizException.badRequest("所选分类不存在");
@@ -296,6 +310,8 @@ public class PostService {
     @Transactional
     public PostVO update(Long postId, PostRequest request) {
         Post post = requireOwnPost(postId);
+        // 编辑同样要过关键词校验，避免先发正常内容再改回违规词绕过拦截
+        blacklistService.checkContent(request.title(), request.summary(), request.content());
         boolean wasDraft = DRAFT.equalsIgnoreCase(post.getStatus());
         Category category = categoryMapper.selectById(request.categoryId());
         if (category == null) {
@@ -392,6 +408,14 @@ public class PostService {
             // 这里显式保留无吧帖子：category_id IS NULL OR category_id NOT IN (...)
             query.and(w -> w.isNull(Post::getCategoryId)
                     .or().notIn(Post::getCategoryId, hiddenBaIds));
+        }
+    }
+
+    /** 应用用户拉黑过滤：与当前用户存在拉黑关系的作者，其文章互相不可见 */
+    private void applyBlacklistFilter(LambdaQueryWrapper<Post> query) {
+        List<Long> blockedIds = blacklistService.blockedUserIds();
+        if (!blockedIds.isEmpty()) {
+            query.notIn(Post::getAuthorId, blockedIds);
         }
     }
 

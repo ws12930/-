@@ -41,7 +41,11 @@ public final class SocialModels {
             /** 账号已被管理员封禁（status != 1）；前台据此显示灰态、隐藏关注与举报入口 */
             Boolean banned,
             /** 角色 USER / ADMIN：被升级后前台刷新即可看到后台入口，不必重新登录 */
-            String role) {
+            String role,
+            /** 当前用户是否拉黑了 TA */
+            Boolean blockedByMe,
+            /** TA 是否拉黑了当前用户 */
+            Boolean blockedMe) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

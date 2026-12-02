@@ -20,12 +20,14 @@ public class FollowService {
     private final FollowMapper followMapper;
     private final UserService userService;
     private final NotificationService notificationService;
+    private final BlacklistService blacklistService;
 
     public FollowService(FollowMapper followMapper, UserService userService,
-                         NotificationService notificationService) {
+                         NotificationService notificationService, BlacklistService blacklistService) {
         this.followMapper = followMapper;
         this.userService = userService;
         this.notificationService = notificationService;
+        this.blacklistService = blacklistService;
     }
 
     @Transactional
@@ -36,6 +38,9 @@ public class FollowService {
         }
         if (userService.profile(followeeId) == null) {
             throw BizException.notFound("用户不存在");
+        }
+        if (blacklistService.blockedUserIds().contains(followeeId)) {
+            throw BizException.badRequest("你们已拉黑，请先解除拉黑");
         }
 
         Follow existing = followMapper.selectOne(new LambdaQueryWrapper<Follow>()

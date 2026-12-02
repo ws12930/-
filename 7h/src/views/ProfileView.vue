@@ -38,6 +38,27 @@
         </p>
       </div>
 
+      <!-- 我的黑名单 -->
+      <div class="panel pf-block">
+        <div class="pf-block-head">
+          <h2 class="pf-block-title">我 的 黑 名 单</h2>
+          <span class="pf-block-count">{{ blockedUsers.length }} 人</span>
+        </div>
+        <p class="pf-block-hint">拉黑后双方互不可见、不能私信或关注。可随时解除。</p>
+        <div v-if="blockLoading" class="pf-block-empty">加载中…</div>
+        <div v-else-if="!blockedUsers.length" class="pf-block-empty">还没有拉黑任何人</div>
+        <ul v-else class="pf-block-list">
+          <li v-for="u in blockedUsers" :key="u.userId" class="pf-block-row">
+            <UserAvatar :user="u" :size="34" />
+            <div class="pf-block-info">
+              <span class="pf-block-name">{{ u.nickname || u.username }}</span>
+              <span class="pf-block-meta">@{{ u.username }} · {{ formatBlockTime(u.blockedAt) }}</span>
+            </div>
+            <button class="mini-btn" type="button" :disabled="blockBusy" @click="removeBlock(u)">解除拉黑</button>
+          </li>
+        </ul>
+      </div>
+
       <div class="panel pf-panel">
         <div class="pf-top">
           <div class="pf-avatar-col">
@@ -82,6 +103,7 @@
 import { SESSION_ME_KEY, notifySessionChanged } from '../utils/constants'
 import { reactive, ref, computed, onMounted } from 'vue'
 import { updateProfile } from '../api/social'
+import { listBlockedUsers, unblockUser } from '../api/blacklist'
 import { checkinToday, doCheckin } from '../api/community'
 import { uploadFile } from '../api/upload'
 import PageNav from '../components/PageNav.vue'
@@ -128,6 +150,41 @@ async function handleCheckin() {
     error.value = e.message || '签到失败'
   } finally {
     checking.value = false
+  }
+}
+
+/* 我的黑名单 */
+const blockedUsers = ref([])
+const blockLoading = ref(false)
+const blockBusy = ref(false)
+
+function formatBlockTime(v) {
+  if (!v) return ''
+  return String(v).replace('T', ' ').slice(0, 10)
+}
+
+async function loadBlocked() {
+  blockLoading.value = true
+  try {
+    const res = await listBlockedUsers()
+    blockedUsers.value = res.data || []
+  } catch {
+    blockedUsers.value = []
+  } finally {
+    blockLoading.value = false
+  }
+}
+
+async function removeBlock(u) {
+  blockBusy.value = true
+  try {
+    const res = await unblockUser(u.userId)
+    blockedUsers.value = blockedUsers.value.filter((x) => x.userId !== u.userId)
+    ok.value = res.message || '已解除拉黑'
+  } catch (e) {
+    error.value = e.message || '解除失败'
+  } finally {
+    blockBusy.value = false
   }
 }
 
@@ -206,6 +263,7 @@ onMounted(() => {
     form.signature = me.value.signature || ''
   }
   loadCheckin()
+  loadBlocked()
 })
 </script>
 
@@ -229,6 +287,37 @@ onMounted(() => {
   background: rgba(143, 208, 174, 0.08);
   border: 1px solid rgba(143, 208, 174, 0.18);
 }
+
+/* 我的黑名单 */
+.pf-block { padding: 16px 20px; margin-bottom: 14px; }
+.pf-block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pf-block-title { margin: 0; font-size: 15px; letter-spacing: 2px; }
+.pf-block-count { font-size: 12px; color: var(--c-dim); }
+.pf-block-hint { margin: 6px 0 10px; font-size: 11.5px; line-height: 1.6; color: var(--c-dim); }
+.pf-block-empty { padding: 10px 0; font-size: 12.5px; color: var(--c-dim); }
+.pf-block-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pf-block-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+}
+.pf-block-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pf-block-name { font-size: 13px; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-block-meta { font-size: 11px; color: var(--c-dim); }
+.pf-block-row .mini-btn {
+  flex: none;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  color: var(--c-text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pf-block-row .mini-btn:hover { color: var(--c-qinghe); border-color: var(--c-qinghe); }
+.pf-block-row .mini-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* 等级 / 经验卡 */
 .pf-level { padding: 16px 20px; margin-bottom: 14px; }

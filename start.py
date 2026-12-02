@@ -54,7 +54,7 @@ DB_SQL = os.path.join(BACKEND_DIR, "fenglin_blog.sql")
 # 增量脚本：幂等，每次启动都执行，保证已有库也能拿到新表 / 新字段。
 # 用显式白名单，绝不扫描目录——db/ 下还有 rollback.sql（删库）和 schema.sql（全量建表），误执行会出事。
 INCREMENTAL_SQL_DIR = os.path.join(BACKEND_DIR, "src", "main", "resources", "db")
-INCREMENTAL_SQL_FILES = ["schema_community.sql"]
+INCREMENTAL_SQL_FILES = ["schema_community.sql", "schema_blacklist.sql"]
 BACKEND_LOG = os.path.join(BACKEND_DIR, "log", "startup.log")
 
 # ---------------------------------------------------------------- 访问地址

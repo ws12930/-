@@ -13,6 +13,7 @@
             <div class="uv-name-row">
               <h1 class="uv-name grad-text">{{ profile.user?.nickname || profile.nickname || 'TA' }}</h1>
               <span v-if="profile.banned" class="uv-banned">已封禁</span>
+              <span v-if="profile.blockedByMe || profile.blockedMe" class="uv-banned">已拉黑</span>
             </div>
             <p class="uv-sign">{{ profile.user?.signature || profile.signature || '这个人很神秘，什么都没写' }}</p>
             <div class="uv-stats">
@@ -23,9 +24,13 @@
             <p v-if="profile.banned" class="uv-banned-note">
               该账号因违规已被封禁，暂不能关注或互动
             </p>
+            <p v-if="profile.blockedMe && !profile.blockedByMe" class="uv-banned-note">
+              对方已把你拉黑，你们无法互看内容或私信
+            </p>
           </div>
           <div v-if="!isSelf && !profile.banned" class="uv-actions">
             <button
+              v-if="!profile.blockedByMe && !profile.blockedMe"
               class="mini-btn"
               :class="{ on: profile.followed, mutual: profile.followed && profile.mutual }"
               type="button"
@@ -34,10 +39,26 @@
             >
               {{ followLabel(profile) }}
             </button>
-            <button class="uv-chat" type="button" title="给 TA 发私信" @click="openChat">
+            <button
+              v-if="!profile.blockedByMe && !profile.blockedMe"
+              class="uv-chat"
+              type="button"
+              title="给 TA 发私信"
+              @click="openChat"
+            >
               私信
             </button>
-            <button class="uv-report" type="button" title="举报这个用户" @click="openReport">
+            <button
+              class="uv-chat"
+              :class="{ 'uv-unblock': profile.blockedByMe }"
+              type="button"
+              :disabled="busy"
+              :title="profile.blockedByMe ? '解除拉黑，恢复正常互动' : '拉黑后双方互不可见、不能私信'"
+              @click="toggleBlock"
+            >
+              {{ profile.blockedByMe ? '取消拉黑' : '拉黑' }}
+            </button>
+            <button v-if="!profile.blockedByMe" class="uv-report" type="button" title="举报这个用户" @click="openReport">
               举报
             </button>
           </div>
@@ -78,6 +99,7 @@ import { SESSION_ME_KEY } from '../utils/constants'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { getUserProfile, toggleFollow, listUserPosts } from '../api/social'
+import { blockUser, unblockUser } from '../api/blacklist'
 import PageNav from '../components/PageNav.vue'
 import BackButton from '../components/BackButton.vue'
 import UserAvatar from '../components/UserAvatar.vue'
@@ -156,6 +178,33 @@ async function follow() {
 
 function open(p) {
   if (p.slug) router.push({ name: 'post', params: { slug: p.slug } })
+}
+
+/* ================= 拉黑 / 解除拉黑 ================= */
+
+async function toggleBlock() {
+  if (!profile.value) return
+  if (!me.value) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  const wasBlocked = !!profile.value.blockedByMe
+  busy.value = true
+  try {
+    const res = wasBlocked ? await unblockUser(userId.value) : await blockUser(userId.value)
+    profile.value.blockedByMe = res.data?.blocked ?? !wasBlocked
+    if (!wasBlocked) {
+      // 拉黑后双方互不可见：清空文章列表，隐藏关注/私信入口（由 blockedByMe 驱动）
+      posts.value = []
+      profile.value.followed = false
+      profile.value.mutual = false
+    }
+    showToast(res.message || (wasBlocked ? '已解除拉黑' : '已拉黑，双方将无法互看内容或私信'))
+  } catch (e) {
+    error.value = e.message || '操作失败'
+  } finally {
+    busy.value = false
+  }
 }
 
 /* ================= 举报用户 ================= */
@@ -248,6 +297,9 @@ onMounted(load)
   border-color: rgba(150, 182, 168, 0.45);
   background: rgba(150, 182, 168, 0.08);
 }
+.uv-chat.uv-unblock { color: var(--c-qinghe); border-color: rgba(143, 208, 174, 0.45); }
+.uv-chat.uv-unblock:hover { color: #fff; border-color: var(--c-qinghe); background: rgba(143, 208, 174, 0.12); }
+
 .uv-report:hover { color: #ff8a8a; border-color: rgba(255, 138, 138, 0.4); }
 
 .uv-toast {

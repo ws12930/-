@@ -48,16 +48,19 @@ public class UserService {
     private final PostMapper postMapper;
     private final PasswordEncoder passwordEncoder;
     private final LevelService levelService;
+    private final BlacklistService blacklistService;
 
     public UserService(UserMapper userMapper, AccessTokenMapper accessTokenMapper,
                        FollowMapper followMapper, PostMapper postMapper,
-                       PasswordEncoder passwordEncoder, LevelService levelService) {
+                       PasswordEncoder passwordEncoder, LevelService levelService,
+                       BlacklistService blacklistService) {
         this.userMapper = userMapper;
         this.accessTokenMapper = accessTokenMapper;
         this.followMapper = followMapper;
         this.postMapper = postMapper;
         this.passwordEncoder = passwordEncoder;
         this.levelService = levelService;
+        this.blacklistService = blacklistService;
     }
 
     /* ================= 注册 / 登录 ================= */
@@ -282,6 +285,7 @@ public class UserService {
                 new LambdaQueryWrapper<Follow>()
                         .eq(Follow::getFollowerId, user.getId())
                         .eq(Follow::getFolloweeId, myId)) > 0;
+        var blockState = blacklistService.stateForViewer(user.getId());
         return new UserProfileVO(
                 user.getId(),
                 user.getUsername(),
@@ -301,7 +305,10 @@ public class UserService {
                 levelService.titleOf(levelService.expOf(user)),
                 user.getStatus() != null && user.getStatus() != 1,
                 // 角色随资料一起下发：被管理员升级后，前台刷新即可出现后台入口
-                user.getRole());
+                user.getRole(),
+                // 拉黑状态：游客为 false，登录用户据此切换拉黑 / 解除按钮
+                blockState.blockedByMe(),
+                blockState.blockedMe());
     }
 
     private UserVO toVO(User user, TokenPair tokenPair) {

@@ -2,6 +2,8 @@ package com.fenglin.blog.controller;
 
 import com.fenglin.blog.common.PageResult;
 import com.fenglin.blog.common.R;
+import com.fenglin.blog.dto.BlacklistModels.KeywordRequest;
+import com.fenglin.blog.dto.BlacklistModels.KeywordVO;
 import com.fenglin.blog.dto.AdminModels.AdminCategoryVO;
 import com.fenglin.blog.dto.AdminModels.AdminCheckinVO;
 import com.fenglin.blog.dto.AdminModels.AdminCommentVO;
@@ -15,11 +17,14 @@ import com.fenglin.blog.dto.BlogModels.PostVO;
 import com.fenglin.blog.security.CurrentUserHolder;
 import com.fenglin.blog.security.RequireAdmin;
 import com.fenglin.blog.service.AdminService;
+import com.fenglin.blog.service.BlacklistService;
 import com.fenglin.blog.service.PostService;
 import com.fenglin.blog.service.ReportService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -37,11 +42,14 @@ public class AdminController {
     private final PostService postService;
     private final AdminService adminService;
     private final ReportService reportService;
+    private final BlacklistService blacklistService;
 
-    public AdminController(PostService postService, AdminService adminService, ReportService reportService) {
+    public AdminController(PostService postService, AdminService adminService, ReportService reportService,
+                           BlacklistService blacklistService) {
         this.postService = postService;
         this.adminService = adminService;
         this.reportService = reportService;
+        this.blacklistService = blacklistService;
     }
 
     /** 全站文章（含草稿） */
@@ -192,5 +200,33 @@ public class AdminController {
     public R<Void> deleteCategory(@PathVariable long categoryId) {
         adminService.deleteCategory(categoryId);
         return R.ok("吧已删除", null);
+    }
+
+    /* ==================== 关键词黑名单 ==================== */
+
+    /** 全部关键词 */
+    @GetMapping("/keywords")
+    public R<java.util.List<KeywordVO>> keywords() {
+        return R.ok(blacklistService.listKeywords());
+    }
+
+    /** 新增关键词：重复词会被拒绝 */
+    @PostMapping("/keywords")
+    public R<KeywordVO> addKeyword(@Valid @RequestBody KeywordRequest request) {
+        return R.ok("关键词已添加", blacklistService.addKeyword(request.word(), CurrentUserHolder.require().userId()));
+    }
+
+    /** 启用 / 停用关键词：status 1 启用 / 0 停用 */
+    @PutMapping("/keywords/{keywordId}/status")
+    public R<Void> setKeywordStatus(@PathVariable long keywordId, @RequestParam int status) {
+        blacklistService.setKeywordStatus(keywordId, status);
+        return R.ok(status == 1 ? "关键词已启用" : "关键词已停用", null);
+    }
+
+    /** 删除关键词 */
+    @DeleteMapping("/keywords/{keywordId}")
+    public R<Void> deleteKeyword(@PathVariable long keywordId) {
+        blacklistService.deleteKeyword(keywordId);
+        return R.ok("关键词已删除", null);
     }
 }
